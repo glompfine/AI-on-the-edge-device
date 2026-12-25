@@ -34,6 +34,7 @@ protected:
 
     string ErsetzteN(string, double _prevalue);
     double checkDigitConsistency(double input, int _decilamshift, bool _isanalog, double _preValue);
+    bool correctMonotonicTransition(NumberPost* number);
 
     void InitNUMBERS();
 	

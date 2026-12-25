@@ -3,6 +3,7 @@
 ### Core Changes and Bug fixes
 - Stabilize `ContinuousLastDigit` at CNN rounding boundaries using the previously accepted digit
 - Add optional `HoldNegativeRates` handling for monotonic meters with transient analog-pointer underreads
+- Correct uniquely reconstructable digital OCR outliers and conservative one-digit rollback transitions; normalize circular analog predictions at `10.0`
 - feat(postprocessing): support rolling last digits (ContinuousLastDigit) [#4191](https://github.com/jomjol/AI-on-the-edge-device/pull/4191)
 - Use unsigned literal for camera power-down pin bit mask [#4186](https://github.com/jomjol/AI-on-the-edge-device/pull/4186)
 - Apply configured time zone even when NTP is disabled [#4185](https://github.com/jomjol/AI-on-the-edge-device/pull/4185)

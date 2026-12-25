@@ -955,6 +955,15 @@ bool ClassFlowPostProcessing::doFlow(string zwtime) {
             ESP_LOGD(TAG, "After checkDigitIncreaseConsistency: Value %f", NUMBERS[j]->Value);
         #endif
 
+        // A mechanical counter configured as monotonic cannot move backwards. Before rejecting
+        // such a readout, try to reconstruct exactly one implausible digital ROI from PreValue.
+        // If no unique digital correction exists, retain the conservative one-step transition
+        // correction used for carry-boundary errors in the remaining readout.
+        if (PreValueUse && NUMBERS[j]->PreValueOkay && !NUMBERS[j]->AllowNegativeRates &&
+                (NUMBERS[j]->Value < NUMBERS[j]->PreValue)) {
+            correctMonotonicTransition(NUMBERS[j]);
+        }
+
         if (PreValueUse && NUMBERS[j]->PreValueOkay) {
             if ((NUMBERS[j]->Nachkomma > 0) && (NUMBERS[j]->ChangeRateThreshold > 0)) {
                 double _difference1 = (NUMBERS[j]->PreValue - (NUMBERS[j]->ChangeRateThreshold / pow(10, NUMBERS[j]->Nachkomma)));
@@ -1231,6 +1240,143 @@ double ClassFlowPostProcessing::checkDigitConsistency(double input, int _decilam
     }
 
     return input;
+}
+
+bool ClassFlowPostProcessing::correctMonotonicTransition(NumberPost* number) {
+    string candidate = RundeOutput(number->Value, number->Nachkomma);
+    string previous = RundeOutput(number->PreValue, number->Nachkomma);
+
+    // A changed number of integer places is not an ambiguous single-digit transition.
+    if (candidate.length() != previous.length()) {
+        return false;
+    }
+
+    size_t decimalPos = previous.find('.');
+    if (decimalPos == string::npos) {
+        decimalPos = previous.length();
+    }
+
+    double resolution = pow(10.0, -number->Nachkomma);
+    double epsilon = resolution / 2.0 + 1e-9;
+    double negativeTolerance = 0.0;
+    if ((number->Nachkomma > 0) && (number->ChangeRateThreshold > 0)) {
+        negativeTolerance = number->ChangeRateThreshold / pow(10.0, number->Nachkomma);
+    }
+
+    auto getPlausibleCorrection = [&](size_t position, string& correctedText,
+                                      double& correctedValue) -> bool {
+        correctedText = candidate;
+        correctedText[position] = previous[position];
+        correctedValue = std::stod(correctedText);
+
+        int exponent = (position < decimalPos)
+            ? static_cast<int>(decimalPos - position - 1)
+            : static_cast<int>(decimalPos - position);
+        double correctedPlace = pow(10.0, exponent);
+        double nextLowerPlace = correctedPlace / 10.0;
+        double forwardChange = correctedValue - number->PreValue;
+
+        // Replacing one digit must restore monotonicity without inventing a movement larger than
+        // the next lower place. MaxRateValue adds the configured meter-specific upper bound.
+        if ((forwardChange < -negativeTolerance - epsilon) ||
+                (forwardChange > nextLowerPlace + epsilon)) {
+            return false;
+        }
+
+        if (number->useMaxRateValue && (number->MaxRateType == AbsoluteChange) &&
+                (forwardChange > abs(number->MaxRateValue) + epsilon)) {
+            return false;
+        }
+
+        return true;
+    };
+
+    auto applyCorrection = [&](const string& correctedText, double correctedValue,
+                               const string& reason) {
+        string originalRawValue = number->ReturnRawValue;
+        number->Value = correctedValue;
+        number->ReturnRawValue = correctedText;
+        number->ReturnValue = correctedText;
+
+        LogFile.WriteToFile(ESP_LOG_WARN, TAG, reason + " for device " + number->name
+            + ": raw=" + originalRawValue + ", corrected=" + correctedText
+            + ", pre=" + previous);
+    };
+
+    // Digital ROIs occupy the first AnzahlDigit numeric characters, even if DecimalShift moved
+    // the decimal separator into that range. Treat an arbitrary 9 -> 6 style mismatch as an OCR
+    // outlier only when replacing one single digital ROI yields exactly one plausible value.
+    string uniqueDigitalCorrection;
+    double uniqueDigitalValue = 0.0;
+    int plausibleDigitalCorrections = 0;
+    int numericPosition = 0;
+
+    for (size_t i = 0; i < candidate.length(); ++i) {
+        if ((candidate[i] < '0') || (candidate[i] > '9')) {
+            continue;
+        }
+
+        bool isDigitalRoi = numericPosition < number->AnzahlDigit;
+        ++numericPosition;
+
+        if (!isDigitalRoi || (candidate[i] == previous[i])) {
+            continue;
+        }
+
+        if ((previous[i] < '0') || (previous[i] > '9')) {
+            return false;
+        }
+
+        string correctedText;
+        double correctedValue = 0.0;
+        if (getPlausibleCorrection(i, correctedText, correctedValue)) {
+            ++plausibleDigitalCorrections;
+            uniqueDigitalCorrection = correctedText;
+            uniqueDigitalValue = correctedValue;
+        }
+    }
+
+    if (plausibleDigitalCorrections == 1) {
+        applyCorrection(uniqueDigitalCorrection, uniqueDigitalValue,
+                        "Correct unique digital OCR outlier");
+        return true;
+    }
+
+    // Multiple plausible reconstructions are ambiguous and must never be guessed.
+    if (plausibleDigitalCorrections > 1) {
+        return false;
+    }
+
+    for (size_t i = 0; i < candidate.length(); ++i) {
+        if (candidate[i] == previous[i]) {
+            continue;
+        }
+
+        if ((candidate[i] < '0') || (candidate[i] > '9') ||
+                (previous[i] < '0') || (previous[i] > '9')) {
+            return false;
+        }
+
+        int candidateDigit = candidate[i] - '0';
+        int previousDigit = previous[i] - '0';
+
+        // Only correct a one-step rollback (3 -> 2, 9 -> 8, 0 -> 9). Other differences do not
+        // provide enough evidence for an automatic correction.
+        if (candidateDigit != ((previousDigit + 9) % 10)) {
+            return false;
+        }
+
+        string correctedText;
+        double correctedValue = 0.0;
+        if (!getPlausibleCorrection(i, correctedText, correctedValue)) {
+            return false;
+        }
+
+        applyCorrection(correctedText, correctedValue, "Correct monotonic transition");
+        return true;
+    }
+
+    return false;
 }
 
 string ClassFlowPostProcessing::getReadoutRate(int _number) {

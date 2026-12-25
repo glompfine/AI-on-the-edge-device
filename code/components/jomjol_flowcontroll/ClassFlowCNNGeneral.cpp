@@ -14,6 +14,19 @@
 
 static const char* TAG = "CNN";
 
+namespace {
+// The continuous models can return 10.0 at the circular 9 -> 0 boundary. Treat it as 0.0;
+// PointerEvalAnalogNew still uses the lower pointer to decide whether the physical rollover has
+// already happened (0) or is still pending (9).
+float normalizeCircularPrediction(float value) {
+    if ((value >= 9.95F) && (value <= 10.05F)) {
+        return 0.0F;
+    }
+
+    return value;
+}
+}
+
 //#ifdef CONFIG_HEAP_TRACING_STANDALONE
 #ifdef HEAP_TRACING_CLASS_FLOW_CNN_GENERAL_DO_ALING_AND_CUT
     #include <esp_heap_trace.h>
@@ -248,7 +261,7 @@ int ClassFlowCNNGeneral::PointerEvalAnalogToDigitNew(float number, float numeral
     // this tolerates +/-0.5 of combined reading error and wraps 9 <-> 0 in both directions.
     // AnalogToDigitTransitionStart is not used in this mode.
     if (ContinuousLastDigit) {
-        float pointer = numeral_preceder;
+        float pointer = normalizeCircularPrediction(numeral_preceder);
 
         // Near 0 the pointer reading can be on the wrong side (e.g. 9.8 although the next pointer shows
         // it has passed 0). The analog evaluation already resolved this (eval_predecessors), so move the
@@ -333,6 +346,8 @@ int ClassFlowCNNGeneral::PointerEvalAnalogToDigitNew(float number, float numeral
 int ClassFlowCNNGeneral::PointerEvalAnalogNew(float number, int numeral_preceder) {
     float number_min, number_max;
     int result;
+
+    number = normalizeCircularPrediction(number);
 
     if (numeral_preceder == -1) {
         result = (int) floor(number);

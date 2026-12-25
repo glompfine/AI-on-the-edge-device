@@ -651,6 +651,130 @@ void test_doFlowPP_HoldNegativeRates() {
         delete undertestPost;
 }
 
+/**
+ * Correct documented carry-boundary underreads before they become negative-rate errors.
+ */
+void test_doFlowPP_MonotonicTransitionCorrection() {
+        // 21 December field log: the fourth digital ROI was recognized as 2.8..3.0 while the
+        // preceding accepted digit was 3. The carry logic produced 2892.9560. Replacing only the
+        // one-step rollback yields the plausible forward value 2893.9560.
+        std::vector<float> digits = { 2.0, 8.0, 9.0, 2.9, 9.5};
+        std::vector<float> analogs = { 5.8, 6.1, 10.0};
+        UnderTestPost* undertestPost = init_do_flow(analogs, digits, Digit100, false, false, -1);
+        setContinuousLastDigit(undertestPost, true);
+        undertestPost->PreValueUse = true;
+        setPreValue(undertestPost, 2893.9525);
+        (*undertestPost->GetNumbers())[0]->PreValueOkay = true;
+        std::string result = process_doFlow(undertestPost);
+        TEST_ASSERT_EQUAL_STRING("no error", undertestPost->getReadoutError().c_str());
+        TEST_ASSERT_EQUAL_STRING("2893.9560", result.c_str());
+        TEST_ASSERT_EQUAL_STRING("2893.9560", (*undertestPost->GetNumbers())[0]->ReturnRawValue.c_str());
+        delete undertestPost;
+
+        // 10.0 is the same pointer position as 0.0. With the lower pointer at 4, the rollover is
+        // complete and must not create the observed 0.01 m3 rollback.
+        digits = { 2.0, 8.0, 9.0, 3.0, 8.9};
+        analogs = { 10.0, 4.1, 1.0};
+        undertestPost = init_do_flow(analogs, digits, Digit100, false, false, -1);
+        setContinuousLastDigit(undertestPost, true);
+        undertestPost->PreValueUse = true;
+        setPreValue(undertestPost, 2893.9040);
+        (*undertestPost->GetNumbers())[0]->PreValueOkay = true;
+        result = process_doFlow(undertestPost);
+        TEST_ASSERT_EQUAL_STRING("no error", undertestPost->getReadoutError().c_str());
+        TEST_ASSERT_EQUAL_STRING("2893.9040", result.c_str());
+        TEST_ASSERT_EQUAL_STRING("2893.9041", (*undertestPost->GetNumbers())[0]->ReturnRawValue.c_str());
+        delete undertestPost;
+
+        // A real forward rollover remains untouched.
+        digits = { 2.0, 8.0, 9.0, 4.0, 0.0};
+        analogs = { 0.0, 3.8, 7.5};
+        undertestPost = init_do_flow(analogs, digits, Digit100, false, false, -1);
+        setContinuousLastDigit(undertestPost, true);
+        undertestPost->PreValueUse = true;
+        setPreValue(undertestPost, 2893.9902);
+        (*undertestPost->GetNumbers())[0]->PreValueOkay = true;
+        result = process_doFlow(undertestPost);
+        TEST_ASSERT_EQUAL_STRING("no error", undertestPost->getReadoutError().c_str());
+        TEST_ASSERT_TRUE(std::stod(result) >= 2894.0);
+        delete undertestPost;
+
+        // 24/25 December field logs: the stable third digital ROI (9) was intermittently
+        // recognized as 5.9..6.1. Replacing that one ROI with PreValue gives one unique,
+        // physically plausible reconstruction instead of an impossible -30 m3 rollback.
+        digits = { 2.0, 8.0, 6.1, 4.0, 6.5};
+        analogs = { 3.5, 4.9, 6.5};
+        undertestPost = init_do_flow(analogs, digits, Digit100, false, false, -1);
+        setContinuousLastDigit(undertestPost, true);
+        undertestPost->PreValueUse = true;
+        setPreValue(undertestPost, 2894.6346);
+        (*undertestPost->GetNumbers())[0]->PreValueOkay = true;
+        result = process_doFlow(undertestPost);
+        TEST_ASSERT_EQUAL_STRING("no error", undertestPost->getReadoutError().c_str());
+        TEST_ASSERT_EQUAL_STRING("2894.6346", result.c_str());
+        TEST_ASSERT_EQUAL_STRING("2894.6346", (*undertestPost->GetNumbers())[0]->ReturnRawValue.c_str());
+        delete undertestPost;
+
+        // The same correction may retain real lower-place consumption when it remains bounded.
+        digits = { 2.0, 8.0, 5.9, 4.0, 6.5};
+        analogs = { 3.8, 8.8, 6.8};
+        undertestPost = init_do_flow(analogs, digits, Digit100, false, false, -1);
+        setContinuousLastDigit(undertestPost, true);
+        undertestPost->PreValueUse = true;
+        setPreValue(undertestPost, 2894.6367);
+        (*undertestPost->GetNumbers())[0]->PreValueOkay = true;
+        result = process_doFlow(undertestPost);
+        TEST_ASSERT_EQUAL_STRING("no error", undertestPost->getReadoutError().c_str());
+        TEST_ASSERT_EQUAL_STRING("2894.6386", result.c_str());
+        TEST_ASSERT_EQUAL_STRING("2894.6386", (*undertestPost->GetNumbers())[0]->ReturnRawValue.c_str());
+        delete undertestPost;
+
+        // A reconstructed digital ROI may still contain a lower analog fluctuation inside the
+        // configured ChangeRateThreshold. The regular threshold stage then holds PreValue.
+        digits = { 2.0, 8.0, 6.1, 5.0, 0.1};
+        analogs = { 2.6, 5.9, 6.2};
+        undertestPost = init_do_flow(analogs, digits, Digit100, false, false, -1);
+        setContinuousLastDigit(undertestPost, true);
+        undertestPost->PreValueUse = true;
+        setPreValue(undertestPost, 2895.0258);
+        (*undertestPost->GetNumbers())[0]->PreValueOkay = true;
+        result = process_doFlow(undertestPost);
+        TEST_ASSERT_EQUAL_STRING("no error", undertestPost->getReadoutError().c_str());
+        TEST_ASSERT_EQUAL_STRING("2895.0258", result.c_str());
+        TEST_ASSERT_EQUAL_STRING("2895.0256", (*undertestPost->GetNumbers())[0]->ReturnRawValue.c_str());
+        delete undertestPost;
+
+        // Two wrong higher digital ROIs cannot be reconstructed by changing exactly one ROI.
+        digits = { 2.0, 8.0, 6.1, 3.0, 6.5};
+        analogs = { 3.8, 8.8, 6.8};
+        undertestPost = init_do_flow(analogs, digits, Digit100, false, false, -1);
+        setContinuousLastDigit(undertestPost, true);
+        undertestPost->PreValueUse = true;
+        setPreValue(undertestPost, 2894.6367);
+        (*undertestPost->GetNumbers())[0]->PreValueOkay = true;
+        result = process_doFlow(undertestPost);
+        TEST_ASSERT_NOT_EQUAL(std::string::npos, undertestPost->getReadoutError().find("Neg. Rate"));
+        TEST_ASSERT_EQUAL_STRING("", result.c_str());
+        delete undertestPost;
+
+        // A syntactically possible reconstruction above MaxRateValue remains rejected.
+        digits = { 2.0, 8.0, 6.1, 4.0, 9.0};
+        analogs = { 0.0, 0.0, 0.0};
+        undertestPost = init_do_flow(analogs, digits, Digit100, false, false, -1);
+        setContinuousLastDigit(undertestPost, true);
+        undertestPost->PreValueUse = true;
+        setPreValue(undertestPost, 2894.7000);
+        NumberPost* number = (*undertestPost->GetNumbers())[0];
+        number->PreValueOkay = true;
+        number->useMaxRateValue = true;
+        number->MaxRateType = AbsoluteChange;
+        number->MaxRateValue = 0.08;
+        result = process_doFlow(undertestPost);
+        TEST_ASSERT_NOT_EQUAL(std::string::npos, undertestPost->getReadoutError().find("Neg. Rate"));
+        TEST_ASSERT_EQUAL_STRING("", result.c_str());
+        delete undertestPost;
+}
+
 void test_doFlowPP4() {
 
         // Fehler  V13.0.4 

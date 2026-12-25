@@ -36,6 +36,11 @@ void test_ZeigerEval()
     // the 4.5 (Digit100) is not above 5  and the previous digit (analog) too (9.6)
     TEST_ASSERT_EQUAL(4, undertest.PointerEvalAnalogNew(4.5, 0));    
 
+    // Continuous models use 10.0 and 0.0 for the same circular position. The lower pointer
+    // determines whether the physical rollover is complete.
+    TEST_ASSERT_EQUAL(0, undertest.PointerEvalAnalogNew(10.0, 4));
+    TEST_ASSERT_EQUAL(9, undertest.PointerEvalAnalogNew(10.0, 9));
+
 }
 
 /**
